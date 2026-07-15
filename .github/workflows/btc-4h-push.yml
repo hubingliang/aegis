@@ -1,0 +1,27 @@
+name: BTC 4H Bark Push
+
+on:
+  schedule:
+    # UTC 0/4/8/12/16/20 的第 5 分 → 北京时间 08/12/16/20/00/04
+    # 错开整点，等 4H K 线基本收稳
+    - cron: "5 0,4,8,12,16,20 * * *"
+  workflow_dispatch:
+
+jobs:
+  push:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Fetch OKX & push Bark
+        env:
+          BARK_KEY: ${{ secrets.BARK_KEY }}
+        run: python auto_get_and_push.py
