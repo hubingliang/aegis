@@ -2,6 +2,7 @@ import datetime
 import os
 import socket
 import sys
+from zoneinfo import ZoneInfo
 
 import requests
 import urllib3.util.connection as urllib3_connection
@@ -10,7 +11,18 @@ import urllib3.util.connection as urllib3_connection
 # BARK_KEY 请用环境变量注入（GitHub Actions Secret / 本地 export）
 BARK_KEY = os.environ.get("BARK_KEY", "").strip()
 SYMBOL = os.environ.get("SYMBOL", "BTC-USDT-SWAP")
+# OKX 时间戳是 UTC；展示一律转成北京时间，避免 Actions(UTC) 显示成 08:00
+BJ = ZoneInfo("Asia/Shanghai")
 # ==================================================
+
+
+def _fmt_bj(ms_ts: int | str) -> str:
+    """把 OKX 毫秒时间戳格式化为北京时间 mm-dd HH:MM。"""
+    return datetime.datetime.fromtimestamp(int(ms_ts) / 1000.0, tz=BJ).strftime("%m-%d %H:%M")
+
+
+def _now_bj() -> datetime.datetime:
+    return datetime.datetime.now(tz=BJ)
 
 
 def _resolve_okx_ip(hostname="www.okx.com"):
@@ -69,17 +81,15 @@ def get_okx_clean_data(symbol="BTC-USDT-SWAP"):
 
     funding = okx_get(f"/api/v5/public/funding-rate?instId={symbol}")["data"][0]
     funding_rate = float(funding["fundingRate"]) * 100
-    next_funding_time = datetime.datetime.fromtimestamp(
-        int(funding["fundingTime"]) / 1000.0
-    ).strftime("%m-%d %H:%M")
+    next_funding_time = _fmt_bj(funding["fundingTime"])
 
     open_interest = float(okx_get(f"/api/v5/public/open-interest?instId={symbol}")["data"][0]["oiCcy"])
 
     kline_res = okx_get(f"/api/v5/market/candles?instId={symbol}&bar=4H&limit=12")
-    # 紧凑行：时间 O/H/L/C 成交量，便于单条 Bark 装下全文
-    table_lines = ["时间 开 高 低 收 量(张)"]
+    # 紧凑行：时间(北京) O/H/L/C 成交量，便于单条 Bark 装下全文
+    table_lines = ["时间(北京) 开 高 低 收 量(张)"]
     for k in kline_res["data"][::-1]:
-        time_str = datetime.datetime.fromtimestamp(int(k[0]) / 1000.0).strftime("%m-%d %H:%M")
+        time_str = _fmt_bj(k[0])
         table_lines.append(
             f"{time_str} {float(k[1]):.1f} {float(k[2]):.1f} "
             f"{float(k[3]):.1f} {float(k[4]):.1f} {float(k[5]):.0f}"
@@ -89,8 +99,8 @@ def get_okx_clean_data(symbol="BTC-USDT-SWAP"):
     return f"""请结合以下 OKX 数据做全局诊断，给出今日合约防守计划：
 
 1. 24h: 现价 {last_price} | 高/低 {high_24h}/{low_24h} | 量 {vol_24h:,.0f} 张
-2. 衍生品: 资金费率 {funding_rate:.4f}% (下次 {next_funding_time}) | OI {open_interest:,.2f} BTC
-3. 4H K线 12根:
+2. 衍生品: 资金费率 {funding_rate:.4f}% (下次 {next_funding_time} 北京时间) | OI {open_interest:,.2f} BTC
+3. 4H K线 12根（开盘时间=北京时间）：
 {kline_table_text}"""
 
 
@@ -132,14 +142,14 @@ def main():
         print("缺少环境变量 BARK_KEY，请先配置后再运行。")
         sys.exit(1)
 
-    print(f"[{datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] 开始获取 OKX 数据...")
+    print(f"[{_now_bj().strftime('%Y-%m-%d %H:%M:%S')} 北京] 开始获取 OKX 数据...")
     restore = None
     try:
         ip = _resolve_okx_ip()
         print(f"OKX 连接 IP: {ip}")
         restore = _patch_okx_dns(ip)
         data_packet = get_okx_clean_data(SYMBOL)
-        title = f"BTC 4H 收线数据 ({datetime.datetime.now().strftime('%m-%d %H:%M')})"
+        title = f"BTC 4H 收线数据 ({_now_bj().strftime('%m-%d %H:%M')} 北京)"
         print(f"数据包长度: {len(data_packet)} 字符")
         send_to_bark(title, data_packet)
     except Exception as e:
